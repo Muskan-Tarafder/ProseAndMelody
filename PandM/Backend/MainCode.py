@@ -13,6 +13,8 @@ from pymongo import MongoClient
 from bson import ObjectId
 import datetime
 from collections import defaultdict
+import hmac
+from werkzeug.security import generate_password_hash, check_password_hash
 mongo_uri=os.getenv("MONGO_URI")
 dbname=os.getenv("MONGO_DBNAME")
 client = MongoClient(mongo_uri)
@@ -372,13 +374,47 @@ class MongoCalls:
         self.recent_genres = db.recent_genre
 
     def add_user(self, user_data):
-        user_data['createdAt'] = datetime.datetime.utcnow()
-        result = self.users.insert_one(user_data)
+        password = user_data.get('password')
+        if not isinstance(password, str) or not password:
+            raise ValueError("Password must be a non-empty string")
+        new_user = {k: v for k, v in user_data.items() if k != '_id'}
+        if isinstance(new_user.get('email'), str):
+            new_user['email'] = new_user['email'].strip()
+        new_user['password'] = generate_password_hash(password)
+        new_user['createdAt'] = datetime.datetime.utcnow()
+        result = self.users.insert_one(new_user)
         return str(result.inserted_id)
 
-    def get_user_by_email(self, email,password):
-        user = self.users.find_one({"email": email,"password":password})
-        if user:
+    def user_exists(self, email):
+        if not isinstance(email, str) or not email.strip():
+            return False
+        return self.users.find_one({"email": email.strip()}, {"_id": 1}) is not None
+
+    def get_user_by_email(self, email, password):
+        if not isinstance(email, str) or not isinstance(password, str) or not email.strip() or not password:
+            return None
+        user = self.users.find_one({"email": email.strip()})
+        if not user:
+            return None
+
+        stored_password = user.get("password")
+        if not isinstance(stored_password, str) or not stored_password:
+            return None
+
+        if stored_password.startswith(("scrypt:", "pbkdf2:")):
+            try:
+                if check_password_hash(stored_password, password):
+                    return user['_id']
+            except ValueError:
+                return None
+            return None
+
+        # Migrate legacy plaintext passwords in-place on successful login.
+        if hmac.compare_digest(stored_password, password):
+            self.users.update_one(
+                {"_id": user["_id"]},
+                {"$set": {"password": generate_password_hash(password)}}
+            )
             return user['_id']
         return None
 

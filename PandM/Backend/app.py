@@ -52,31 +52,46 @@ def mainpg():
     return render_template('mainpg.html')
 
 
-@app.route("/Enter", methods=["POST"])
-def submit():
-    data = request.json
+def _parse_credentials():
+    """Extract and validate non-empty email and password from the JSON body."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None, None, None
     email = data.get("email")
     password = data.get("password")
-    user_id=storecall.get_user_by_email(email,password)
+    if not isinstance(email, str) or not email.strip() or not isinstance(password, str) or not password:
+        return None, None, None
+    return data, email.strip(), password
+
+
+@app.route("/Enter", methods=["POST"])
+def submit():
+    _, email, password = _parse_credentials()
+    if email is None:
+        return jsonify({"message": "Email and password are required"}), 400
+    user_id = storecall.get_user_by_email(email, password)
     # Check if user exists
     if user_id:
-        maincall.current_user=user_id
-        print("entering:",maincall.current_user)
+        maincall.current_user = user_id
+        print("entering:", maincall.current_user)
         return jsonify({"message": "Login successful"}), 200
-    else:
-        return jsonify({"message": "Invalid credentials"}), 401
-    
-@app.route("/newUser",methods=['POST'])
+    return jsonify({"message": "Invalid credentials"}), 401
+
+
+@app.route("/newUser", methods=['POST'])
 def newUser():
-    data=request.json
-    email=data.get('email')
-    password=data.get('password')
-    check=storecall.get_user_by_email(email,password)
-    if check:
-        return jsonify({'message':'User already exists.Go to Login!'})
-    else:
-        storecall.add_user(data)
-        return jsonify({'message':"Account created.Login to Enter!"})
+    data, email, password = _parse_credentials()
+    if email is None:
+        msg = "Email and password are required"
+        return jsonify({"error": msg, "message": msg}), 400
+    if storecall.user_exists(email):
+        msg = "User already exists. Go to Login!"
+        return jsonify({"error": msg, "message": msg}), 409
+    user_payload = {k: v for k, v in data.items() if k != "_id"}
+    user_payload["email"] = email
+    user_payload["password"] = password
+    storecall.add_user(user_payload)
+    return jsonify({"message": "Account created. Login to Enter!"}), 201
 
 
 @app.route("/bookEntry",methods=['POST'])
